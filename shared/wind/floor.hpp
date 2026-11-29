@@ -32,6 +32,10 @@ KOKKOS_INLINE_FUNCTION real computeVaMax(real t_change, real Va_ini_max, real Va
     Va_lim = Va_fin_max;
   }
 
+#ifdef DISABLE_PARTICLE_FEEDBACK // this means it's a dust run, which starts from a dump
+  Va_lim = Va_fin_max;
+#endif
+
   return Va_lim;
 }
 

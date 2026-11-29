@@ -7,6 +7,7 @@
 #include "dumpImage.hpp"
 #include "idefix.hpp"
 #include <cmath>
+#include <vector>
 
 using namespace Params;
 
@@ -23,6 +24,8 @@ real num_size;
 real rho0 = 6.0e-10; // rho = 1 code units corresponds to this value in g/cm3
 real rhos = 1.0;     // 1 g/cm3
 real au = 1.5e11;    // r=1 is 1 au i.e 1.5e11 m
+
+std::vector<real> fluid_sizes;
 
 static std::string reload_path;
 static std::string initialvelocity;
@@ -314,35 +317,44 @@ std::pair<real, real> v_tv(real ur, real utheta, real r, real theta, real tstop)
 }
 
 void fill_all_upper_cells_with_particles(DataBlockHost &d) {
-  real size = sizemin;
   int k = d.beg[KDIR];
   int n = -1;
   int jmid = d.np_tot[JDIR] / 2;
-  for (int j = 0; j < jmid; j++) {
-    for (int i = 100; i < d.np_tot[IDIR]; i++) {
-      real r = d.x[IDIR](i);
-      real theta = d.x[JDIR](j);
-      real phi = d.x[KDIR](k);
-      if (n < d.PactiveCount and theta > M_PI / 16.0 and theta < M_PI / 2.0 and r > 10.0) {
-        n++;
-        real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
-        auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
+  for (int s = 0; s < num_size; s++) {
+    real frac_s = (num_size > 1) ? (real)s / (num_size - 1) : 0.0;
+    real log_size = log10(sizemin) + (log10(sizemax) - log10(sizemin)) * frac_s;
+    real size = pow(10.0, log_size);
 
-        d.Ps(PX1, n) = r;
-        d.Ps(PX2, n) = theta;
-        d.Ps(PX3, n) = phi;
-        d.Ps(PVX1, n) = vr;
-        d.Ps(PVX2, n) = vtheta;
-        d.Ps(PVX3, n) = d.Vc(VX3, k, j, i);
-        d.Ps(PMASS, n) = size;
-        // the real value would be around 1e-40 in code units. I'm afraid of underflows so I rather put a wrong value (the size in m instead). Dynamics should be independent of mass anyway, as long as
-        // there's no feedback
-        d.Ps(DRAGCOEFF, n) = get_beta(size);
-        d.Ps(TSTOP, n) = tstop;
+    for (int j = 0; j < jmid; j++) {
+      for (int i = 100; i < d.np_tot[IDIR]; i++) {
+        real r = d.x[IDIR](i);
+        real theta = d.x[JDIR](j);
+        real phi = d.x[KDIR](k);
+        real thetamin = M_PI / 16.0;
+        real thetamax = M_PI / 2.0 - atan(2 * epsilonGlob); // exclude z<2H because CFL to low
+        if (n < d.PactiveCount and theta > thetamin and theta < thetamax and r > 10.0 and r < 70.0) {
+          n++;
+          real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
+
+          auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
+
+          d.Ps(PX1, n) = r;
+          d.Ps(PX2, n) = theta;
+          d.Ps(PX3, n) = phi;
+          d.Ps(PVX1, n) = vr;
+          d.Ps(PVX2, n) = vtheta;
+          d.Ps(PVX3, n) = d.Vc(VX3, k, j, i);
+          d.Ps(PMASS, n) = size;
+          // the real value would be around 1e-40 in code units. I'm afraid of underflows so I rather put a wrong value (the size in m instead). Dynamics should be independent of mass anyway, as long
+          // as there's no feedback
+          d.Ps(DRAGCOEFF, n) = get_beta(size);
+          d.Ps(TSTOP, n) = tstop;
+        }
       }
     }
+    printf("s = %.1e m done\n", size);
+    printf("Initialized %d particles so far.\n", n + 1);
   }
-  printf("Initialized %d particles\n", n + 1);
 
   while (n < d.PactiveCount) { // toss em
     n++;
@@ -514,6 +526,8 @@ Setup::Setup(Input &input, Grid &grid, DataBlock &data, Output &output) {
     for (int n = 0; n < nSpecies; n++) {
       data.dust[n]->EnrollUserDefBoundary(&UserdefBoundaryDust);
       data.dust[n]->drag->EnrollUserDrag(&MyDrag);
+      real size = input.Get<real>("Dust", "drag", n + 1);
+      fluid_sizes.push_back(size);
     }
   }
   // Set the function for userdefboundary
@@ -611,19 +625,26 @@ void Setup::InitFlow(DataBlock &data) {
   fill_all_upper_cells_with_particles(d);
 
   if (data.haveDust) {
-    for (int k = 0; k < d.np_tot[KDIR]; k++) {
-      for (int j = 0; j < d.np_tot[JDIR]; j++) {
-        for (int i = 0; i < d.np_tot[IDIR]; i++) {
-          for (int n = 0; n < data.dust.size(); n++) {
+    for (int n = 0; n < data.dust.size(); n++) {
+      real size = fluid_sizes[n];
+
+      printf("Initialising dust fluid with size %.1e m.\n", size);
+
+      for (int k = 0; k < d.np_tot[KDIR]; k++) {
+        for (int j = 0; j < d.np_tot[JDIR]; j++) {
+          for (int i = 0; i < d.np_tot[IDIR]; i++) {
             // d.dustVc[n](RHO, k, j, i) = d.Vc(RHO, k, j, i);
             real r = d.x[IDIR][i];
             real theta = d.x[JDIR][j];
 
+            real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
+            auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
+
             // auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
 
             d.dustVc[n](RHO, k, j, i) = 1.0 / (r * r); // because one particle in each cell, with uniform theta spacing and log radial spacing => rho propto 1/r^2
-            d.dustVc[n](VX1, k, j, i) = 0.0;
-            d.dustVc[n](VX2, k, j, i) = 0.0;
+            d.dustVc[n](VX1, k, j, i) = vr;
+            d.dustVc[n](VX2, k, j, i) = vtheta;
             d.dustVc[n](VX3, k, j, i) = d.Vc(VX3, k, j, i);
           }
         }

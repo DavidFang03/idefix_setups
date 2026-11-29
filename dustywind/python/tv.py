@@ -110,13 +110,15 @@ def colors(ds):
 
 def inspect_particle_initialvelocity(ax, ds1, nb, pipeline):
 
-    ds = pipeline.context.datatest_particles
-    uids = np.arange(len(ds["x1"].data))
+    # ds = pipeline.context.datatest_particles
+    ds = ds1
+    dilute = 1
+    uids = np.arange(len(ds["x1"].data))[::dilute]
 
     r, theta, sizes = ds["x1"].data[uids], ds["x2"].data[uids], (size(ds) * 1e6)[uids]
     x, y = r * np.sin(theta), r * np.cos(theta)
 
-    sc = ax.scatter(x, y, c=colors(ds1)[uids], s=1e-2, alpha=0.9)
+    sc = ax.scatter(x, y, c=colors(ds1)[uids], s=1e-2 * dilute, alpha=0.9)
     # fig = ax.get_figure()
     # fig.colorbar(sc, label="size (um)")
 
@@ -153,28 +155,28 @@ if __name__ == "__main__":
             plot_coords=[0, 0],
             streamlines=["DUST0_VX1", "DUST0_VX2"],
             style_kwargs={"cmap": "inferno"},
-            customize=add_line_colorbar,
+            customize=inspect_particle_initialvelocity,
             ymin=0,
             ymax=50,
             norm="log",
             uids=uids,
             parts_color=colors,
         ),
-        appl.CustomQuantity(
-            "scatter",
-            # r"$Size distribution$",
-            title="Size distribution",
-            plot_coords=[0, 1],
-            customize=inspect_particle_initialvelocity,
-            # ymin=0,
-            # ymax=20,
-            # xmin=0,
-            # xmax=40,
-            xmin=0,
-            xmax=100,
-            ymin=0,
-            ymax=50,
-        ),
+        # appl.CustomQuantity(
+        #     "scatter",
+        #     # r"$Size distribution$",
+        #     title="Size distribution",
+        #     plot_coords=[0, 1],
+        #     customize=inspect_particle_initialvelocity,
+        #     # ymin=0,
+        #     # ymax=20,
+        #     # xmin=0,
+        #     # xmax=40,
+        #     xmin=0,
+        #     xmax=100,
+        #     ymin=0,
+        #     ymax=50,
+        # ),
     ]
 
     # for qty in quantities:
