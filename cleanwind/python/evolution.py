@@ -6,7 +6,7 @@ import appl
 RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 
 project = "cleanwind"
-runName = "hr2_b1e4"
+runName = "mr_relax2_b1e3"
 
 runContext = appl.Context(
     runName=runName,
@@ -92,6 +92,24 @@ quantities = [
         plot_coords=[1, 1],
         # streamlines=streamlines,
         compute=plasmabeta,
+    ),
+    appl.MapMovie2D(
+        "BX1",
+        r"BX1",
+        plot_coords=[1, 2],
+        streamlines=["BX1", "BX2"],
+    ),
+    appl.MapMovie2D(
+        "BX2",
+        r"$BX2$",
+        plot_coords=[1, 3],
+        streamlines=["BX1", "BX2"],
+    ),
+    appl.MapMovie2D(
+        "BX3",
+        r"BX3",
+        plot_coords=[1, 4],
+        streamlines=["BX1", "BX2"],
     ),
     appl.MapMovie2D(
         "INVDT",

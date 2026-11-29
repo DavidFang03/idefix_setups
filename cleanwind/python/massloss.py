@@ -1,34 +1,35 @@
+import appl
+import common
 import matplotlib.pyplot as plt
 import numpy as np
-from appl import (
-    Context,
-    Fig,
-    LineMovie1D,
-    MapMovie2D,
-    Pipeline,
-    SpaceTimeHeatmap,
-)
 from common import WindyDisk, float_to_latex, plasmabeta
 
 discrete_cmap = plt.get_cmap("turbo_r").resampled(40)
 
 projectPath = "/home/dp316/dp316/dc-fang1/IdefixRuns/cleanwind"
-task = "mr_relax_b1e3"
+task = "mr_relax2_b1e3"
 
 
-runContext = Context(
+runContext = appl.Context(
     task,
     projectPath,
     custom_name="vB",
 )
 
-wd = WindyDisk(runContext.inidata, runContext.grid)
-
 
 beta0 = float(runContext.inidata["Setup"]["beta"])
-eps = float(runContext.inidata["Setup"]["epsilon"])
+epsilon = float(runContext.inidata["Setup"]["epsilon"])
 betamid = float(runContext.inidata["Setup"]["beta"])
 densityFloor = float(runContext.inidata["Setup"]["densityFloor"])
+
+x = 10
+z = 4 * epsilon * x
+z = 0
+
+zoom = True
+
+wd = WindyDisk(runContext.inidata, runContext.grid, z=z)
+grid = runContext.grid
 
 RLine = runContext.grid.X1
 
@@ -43,13 +44,63 @@ def title(ax, v, nb):
 #     return np.sum(v.data["addedMass"] * Rgrid * dr * dtheta)
 
 
-def grid(ax, v, on):
+def vpsi(ax, ds, on, fn):
+
+    zmax = 3.0
+    if zoom:
+        zmax = 0.5
+    Z = np.linspace(-zmax, zmax, 500)
+    ft = common.FluxTransport(grid, ds).at(x, Z)
+
+    H = x * epsilon
+
+    (l1,) = ax.plot(
+        Z / H, ft.advection_term, label="Advection" + ft.formulas["Advection"]
+    )
+    (l2,) = ax.plot(Z / H, ft.ohmic_term, label="Ohm: " + ft.formulas["Ohm"])
+    (l3,) = ax.plot(
+        Z / H, ft.ambipolar_term_1, label="Ambipolar 1: " + ft.formulas["Ambipolar 1"]
+    )
+    (l4,) = ax.plot(
+        Z / H, ft.ambipolar_term_2, label="Ambipolar 2: " + ft.formulas["Ambipolar 2"]
+    )
+    (l5,) = ax.plot(
+        Z / H, ft.ambipolar_term_3, label="Ambipolar 3: " + ft.formulas["Ambipolar 3"]
+    )
+    (l6,) = ax.plot(
+        Z / H, ft.ambipolar_term_4, label="Ambipolar 4: " + ft.formulas["Ambipolar 4"]
+    )
+
+    (l7,) = ax.plot(
+        Z / H, ft.gressel, label="Gressel 2020: 3 first terms", color="red", ls="--"
+    )
+    (l8,) = ax.plot(Z / H, ft.total, label="Sum (all 6 terms)", color="black", ls="--")
+    (l9,) = ax.plot(
+        Z / H,
+        ft.from_idefix,
+        label="Using idefix EX3 output directly:" + ft.formulas["idefix"],
+        color="blue",
+        ls="--",
+    )
+
+    ax.set_ylim(-0.02, 0.04)
+    if zoom:
+        ax.set_ylim(-0.2e-3, 0.4e-3)
+
+    ax.set_xlim(-zmax / H, zmax / H)
+
+    ax.set_ylabel(r"$v_\psi$")
+    ax.set_xlabel(r"$z/H$")
+
+    leg1 = ax.legend(handles=[l1, l2, l3, l4, l5, l6], loc="upper left")
+    ax.add_artist(leg1)
+    ax.legend(handles=[l7, l8, l9], loc="upper right")
     ax.grid()
 
 
 inferno = {"cmap": "inferno"}
 quantities = [
-    MapMovie2D(
+    appl.MapMovie2D(
         "RHO",
         r"\rho",
         title="Gas density",
@@ -61,7 +112,7 @@ quantities = [
         # ymin=-10,
         # ymax=10,
     ),
-    MapMovie2D(
+    appl.MapMovie2D(
         "beta",
         r"$\beta$",
         title=r"Plasma $\beta$ (poloidal)",
@@ -72,7 +123,7 @@ quantities = [
         norm="log",
         contours=[1],
     ),
-    # MapMovie2D(
+    # appl.MapMovie2D(
     #     "addedMass",
     #     r"$m_+$",
     #     title=r"Added mass",
@@ -102,7 +153,7 @@ quantities = [
     #     ymin=-3e-4,
     #     ymax=3e-4,
     # ),
-    LineMovie1D(
+    appl.LineMovie1D(
         "zetap",
         r"$\zeta_+$",
         plot_coords=[0, 2],
@@ -111,21 +162,21 @@ quantities = [
         xlabel="$R$",
         yscale="log",
     ),
-    LineMovie1D(
+    appl.LineMovie1D(
         "Ephi0",
         r"$E_\phi(R, \pi/2)$",
         plot_coords=[1, 2],
         compute=wd.Ephi_midplane,
         xlabel="$R$",
     ),
-    LineMovie1D(
+    appl.LineMovie1D(
         "vB",
         r"$v_B$",
         plot_coords=[1, 3],
         compute=wd.vB,
         xlabel="$R$",
     ),
-    LineMovie1D(
+    appl.LineMovie1D(
         "Bz0",
         r"$B_z(R,\pi/2)$",
         plot_coords=[0, 3],
@@ -133,7 +184,7 @@ quantities = [
         xlabel="$R$",
         yscale="log",
     ),
-    LineMovie1D(
+    appl.LineMovie1D(
         "mid_beta",
         r"$\beta_\mathrm{mid}$",
         plot_coords=[2, 3],
@@ -142,7 +193,7 @@ quantities = [
         xlabel="$R$",
         yscale="log",
     ),
-    SpaceTimeHeatmap(
+    appl.SpaceTimeHeatmap(
         "Psimid",
         r"$\Psi_\mathrm{mid}(R,t)$",
         plot_coords=[1, 1],
@@ -156,33 +207,32 @@ quantities = [
     ),
 ]
 
-xmax = 10
 quantities = [
-    MapMovie2D(
-        "BX1",
-        plot_coords=[1, 1],
-        bounds=[-1e-4, 1e-4],
-        xmax=20,
-        ymin=-20,
-        ymax=20,
-    ),
-    MapMovie2D(
-        "BX2",
-        plot_coords=[1, 2],
-        bounds=[-1e-4, 1e-4],
-        xmax=20,
-        ymin=-20,
-        ymax=20,
-    ),
-    MapMovie2D(
-        "BX3",
-        plot_coords=[1, 3],
-        bounds=[-1e-4, 1e-4],
-        xmax=20,
-        ymin=-20,
-        ymax=20,
-    ),
-    # MapMovie2D(
+    # appl.MapMovie2D(
+    #     "BX1",
+    #     plot_coords=[1, 1],
+    #     bounds=[-1e-4, 1e-4],
+    #     xmax=20,
+    #     ymin=-20,
+    #     ymax=20,
+    # ),
+    # appl.MapMovie2D(
+    #     "BX2",
+    #     plot_coords=[1, 2],
+    #     bounds=[-1e-4, 1e-4],
+    #     xmax=20,
+    #     ymin=-20,
+    #     ymax=20,
+    # ),
+    # appl.MapMovie2D(
+    #     "BX3",
+    #     plot_coords=[1, 3],
+    #     bounds=[-1e-4, 1e-4],
+    #     xmax=20,
+    #     ymin=-20,
+    #     ymax=20,
+    # ),
+    # appl.MapMovie2D(
     #     "RHO",
     #     r"$\rho$",
     #     title="Gas density",
@@ -196,7 +246,7 @@ quantities = [
     #     # ymin=-10,
     #     # ymax=10,
     # ),
-    # MapMovie2D(
+    # appl.MapMovie2D(
     #     "beta",
     #     r"$\beta$",
     #     title=r"Plasma $\beta$ (poloidal)",
@@ -207,7 +257,7 @@ quantities = [
     #     norm="log",
     #     contours=[1],
     # ),
-    # LineMovie1D(
+    # appl.LineMovie1D(
     #     "zetap",
     #     r"$\zeta_+$",
     #     title="Wind mass loss (up)",
@@ -219,31 +269,40 @@ quantities = [
     #     ymin=1e-7,
     #     ymax=1e-4,
     # ),
-    SpaceTimeHeatmap(
+    appl.SpaceTimeHeatmap(
         "Psimid",
         r"$\Psi_\mathrm{mid}(R,t)$",
-        title="Magnetic flux",
+        title=f"Magnetic flux at $z= {wd.z / (epsilon * x):.1f}H(R={x} au)$",
         plot_coords=[0, 0],
         compute=wd.flux_function,
         # xqty=wd.RLine,
-        xmax=xmax,
+        xmin=5,
+        xmax=15,
         # norm="log",
         rotate=True,
-        bounds=[5e-4, 1e-2 * 1e4 / beta0 * np.pow(xmax / 10, 0.5)],
+        bounds=[5e-4, 2e-2],
         style_kwargs={"cmap": discrete_cmap},
         # yscale="log",
         # xmax=10,
     ),
-    LineMovie1D(
+    # appl.LineMovie1D(
+    #     "vB",
+    #     r"$v_B$",
+    #     plot_coords=[1, 0],
+    #     compute=wd.vB,
+    #     xlabel="$R$",
+    #     ymin=-0.001,
+    #     ymax=0.003,
+    # ),
+    appl.CustomQuantity(
         "vB",
-        r"$v_B$",
-        plot_coords=[1, 0],
-        compute=wd.vB,
-        xlabel="$R$",
-        ymin=-0.001,
-        ymax=0.003,
+        r"$v_\psi$",
+        title=f"Flux transport terms at $R={10}$ au",
+        plot_coords=[0, 1],
+        customize=vpsi,
+        xlabel="$z/H$",
     ),
-    # LineMovie1D(
+    # appl.LineMovie1D(
     #     "Bz0",
     #     r"$B_z(R,\pi/2)$",
     #     title="Midplane $B_z$",
@@ -256,9 +315,9 @@ quantities = [
     # ),
 ]
 
-fig1 = Fig(quantities)
+fig1 = appl.Fig(quantities)
 
 if __name__ == "__main__":
-    pipeline = Pipeline(runContext, [fig1])
+    pipeline = appl.Pipeline(runContext, [fig1])
 
     pipeline.run()
