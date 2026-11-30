@@ -1,130 +1,123 @@
 import os
 
 import appl
-import matplotlib
-import matplotlib.pyplot as plt
 import numpy as np
+from fieldlines import FieldLines
+from tools import Tools
 
-runName = "fluid_b1e3"
 RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 
 project = "dustywind"
+runName = "test2_fluid_b1e3"
 
 runContext = appl.Context(
     runName=runName,
     projectPath=f"{RUNS_FOLDER_PATH}/{project}",
 )
 
+grid = runContext.grid
+epsilon = float(runContext.inidata["Setup"]["epsilon"])
+
 num_r = int(runContext.inidata["Particles"]["num_r"])
 num_theta = int(runContext.inidata["Particles"]["num_theta"])
 num_size = int(runContext.inidata["Particles"]["num_size"])
 
-uids_grid = np.arange(num_r * num_theta * num_size).reshape(num_r, num_theta, num_size)
+# uids_grid = np.arange(num_r * num_theta * num_size).reshape(num_r, num_theta, num_size)
 
-same_r = uids_grid[0, :, :].flatten()
-same_angle = uids_grid[:, 0, :].flatten()
-same_size = uids_grid[:, :, 4:].flatten()
+# same_r = uids_grid[0, :, :].flatten()
+# same_angle = uids_grid[:, 0, :].flatten()
+# same_size = uids_grid[:, :, 4:].flatten()
 
-same_pos = [uid for uid in same_r if uid in same_angle]
-uids = same_pos
+# same_pos = [uid for uid in same_r if uid in same_angle]
+# uids = same_pos
+
+R0 = 10
+z0 = 5 * epsilon * R0
+# uid = Tools(runContext.datatest_particles).find_particle_at(R0, z0)
+# uids = [uid]
+uid = 100
+uids = [uid]
+
+r, theta = (
+    runContext.datatest_particles["x1"].data[uid],
+    runContext.datatest_particles["x2"].data[uid],
+)
+R0 = r * np.sin(theta)
+z0 = r * np.cos(theta)
+
+# def inspect_particle_initialvelocity(ax, ds1, nb, pipeline):
+
+#     # ds = pipeline.context.datatest_particles
+#     ds = ds1
+#     dilute = 1
+#     uids = np.arange(len(ds["x1"].data))[::dilute]
+
+#     r, theta, sizes = ds["x1"].data[uids], ds["x2"].data[uids], (size(ds) * 1e6)[uids]
+#     x, y = r * np.sin(theta), r * np.cos(theta)
+
+#     sc = ax.scatter(x, y, c=colors(ds1)[uids], s=1e-2 * dilute, alpha=0.9)
+#     # fig = ax.get_figure()
+#     # fig.colorbar(sc, label="size (um)")
+
+#     ax.set_aspect("equal")
+#     # ax.set_xlim(runContext.grid.xmin, runContext.grid.xmax)
+#     # ax.set_ylim(runContext.grid.ymin, runContext.grid.ymax)
 
 
-def size(v):
-    beta = v["dragcoeff"].data
-    rho0 = 6.0e-10
-    rhos = 1.0
-    au = 1.5e11
-    return beta * (rho0 * au) / rhos
+VX1 = []
+T = []
 
 
-def format_math_text(x, pos):
-    if x == 0:
-        return "$0$"
-    s = f"{x:.2e}"
-    base, exponent = s.split("e")
-    return f"${base} \\times 10^{{{int(exponent)}}}$"
-
-
-def add_line_colorbar(ax, vtk, nb, pipeline, log_scale=True, max_ticks=6):
-    sizes = np.asarray(size(vtk)) * 1e6
-    unique_sizes = np.unique(sizes)
-    num_colors = len(unique_sizes)
-
-    # 1. Choose continuous vs. discrete mapping based on count
-    if num_colors == 1:
-        val = unique_sizes[0]
-        cmap = plt.get_cmap("managua", 1)
-        norm = matplotlib.colors.BoundaryNorm([val - 0.5, val + 0.5], ncolors=1)
-        ticks = [val]
-    elif num_colors <= 15 and not log_scale:
-        # True discrete bins using midpoints between adjacent sorted values
-        cmap = plt.get_cmap("managua", num_colors)
-        midpoints = 0.5 * (unique_sizes[:-1] + unique_sizes[1:])
-        boundaries = np.concatenate(
-            [
-                [unique_sizes[0] - (midpoints[0] - unique_sizes[0])],
-                midpoints,
-                [unique_sizes[-1] + (unique_sizes[-1] - midpoints[-1])],
-            ]
-        )
-        norm = matplotlib.colors.BoundaryNorm(boundaries, ncolors=cmap.N)
-        ticks = unique_sizes
-    else:
-        # Continuous colormap for 40 - 1000+ values
-        cmap = plt.get_cmap("managua")
-        if log_scale:
-            positive = sizes[sizes > 0]
-            norm = matplotlib.colors.LogNorm(vmin=positive.min(), vmax=positive.max())
-            ticks = matplotlib.ticker.LogLocator(numticks=max_ticks)
-        else:
-            norm = matplotlib.colors.Normalize(vmin=sizes.min(), vmax=sizes.max())
-            ticks = matplotlib.ticker.MaxNLocator(nbins=max_ticks)
-
-    sm = matplotlib.cm.ScalarMappable(cmap=cmap, norm=norm)
-    sm.set_array([])
-
-    # 2. Create horizontal colorbar
-    fig = ax.get_figure()
-    cbar = fig.colorbar(
-        sm,
-        ax=ax,
-        orientation="horizontal",
-        pad=0.08,
-        ticks=ticks,
+def custom_streamline(ax, ds, nb, pipeline):
+    fl = FieldLines(
+        grid.X1_med,
+        grid.X2_med,
+        np.squeeze(ds["DUST0_VX1"].data),
+        np.squeeze(ds["DUST0_VX2"].data),
     )
 
-    # 3. Format xaxis (not yaxis!) for horizontal orientation
-    # cbar.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(format_math_text))
-    # cbar.ax.tick_params(
-    #     axis="x", rotation=30
-    # )  # Prevents scientific notation collisions
-    cbar.set_label("Sizes [microns]")
-    return cbar
-
-
-def colors(ds):
-    sizes = size(ds)
-    parts_cmap = plt.get_cmap("managua")
-    return parts_cmap(sizes / np.max(sizes))
+    X, Z = fl.solve(R0, z0)
+    ax.plot(X, Z, label="Streamline", ls="--", alpha=0.7)
+    ax.legend(loc="lower right")
 
 
 def inspect_particle_initialvelocity(ax, ds1, nb, pipeline):
 
-    # ds = pipeline.context.datatest_particles
-    ds = ds1
+    ds = pipeline.context.datatest_particles
+    # ds = ds1
     dilute = 1
-    uids = np.arange(len(ds["x1"].data))[::dilute]
+    # uids = np.arange(len(ds["x1"].data))[::dilute]
+    uids = [0]
 
+    vr = ds["vx1"].data[uids]
+    vtheta = ds["vx2"].data[uids]
+    vphi = ds["vx3"].data[uids]
     r, theta, sizes = ds["x1"].data[uids], ds["x2"].data[uids], (size(ds) * 1e6)[uids]
-    x, y = r * np.sin(theta), r * np.cos(theta)
 
-    sc = ax.scatter(x, y, c=colors(ds1)[uids], s=1e-2 * dilute, alpha=0.9)
+    # ax.axhline(y=vr)
+
+    ii = np.searchsorted(grid.X1_med, r)
+    jj = np.searchsorted(grid.X2_med, theta)
+    print(ii, jj)
+
+    VX1.append(float(ds1["VX1"].data[ii, jj, 0]))
+    print(VX1)
+    T.append(runContext.years_all[nb])
+
+    ax.plot(T, VX1)
+    ax.set_xlim(0, runContext.years_all[-1])
     # fig = ax.get_figure()
     # fig.colorbar(sc, label="size (um)")
 
-    ax.set_aspect("equal")
     # ax.set_xlim(runContext.grid.xmin, runContext.grid.xmax)
     # ax.set_ylim(runContext.grid.ymin, runContext.grid.ymax)
+
+
+def dvphi(ds):
+    vphig = np.squeeze(ds["VX3"].data)
+    vphid = np.squeeze(ds["DUST0_VX3"].data)
+
+    return (vphid - vphig) / vphid
 
 
 if __name__ == "__main__":
@@ -155,27 +148,42 @@ if __name__ == "__main__":
             plot_coords=[0, 0],
             streamlines=["DUST0_VX1", "DUST0_VX2"],
             style_kwargs={"cmap": "inferno"},
-            customize=inspect_particle_initialvelocity,
+            customize=custom_streamline,
             ymin=0,
             ymax=50,
             norm="log",
             uids=uids,
-            parts_color=colors,
+            # parts_color=colors,
+        ),
+        appl.MapMovie2D(
+            "deltavphi",
+            r"$dvphi$",
+            title="Deltavphi/vphi",
+            plot_coords=[0, 1],
+            # streamlines=["DUST0_VX1", "DUST0_VX2"],
+            style_kwargs={"cmap": "coolwarm"},
+            compute=dvphi,
+            ymin=0,
+            ymax=50,
+            bounds=[-1e-1, 1e-1],
+            # norm="log",
+            # uids=uids,
+            # parts_color=colors,
         ),
         # appl.CustomQuantity(
         #     "scatter",
         #     # r"$Size distribution$",
-        #     title="Size distribution",
+        #     title="vr",
         #     plot_coords=[0, 1],
         #     customize=inspect_particle_initialvelocity,
         #     # ymin=0,
         #     # ymax=20,
         #     # xmin=0,
         #     # xmax=40,
-        #     xmin=0,
-        #     xmax=100,
-        #     ymin=0,
-        #     ymax=50,
+        #     # xmin=0,
+        #     # xmax=100,
+        #     # ymin=0,
+        #     # ymax=50,
         # ),
     ]
 

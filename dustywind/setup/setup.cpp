@@ -296,16 +296,83 @@ void ComputeUserVars(DataBlock &data, UserDefVariablesContainer &variables) {
   }
 }
 
-real get_beta(real size) { return rhos * sizemin / (rho0 * au); }
+real get_beta(real size) { return rhos * size / (rho0 * au); }
 real get_tstop(real size, real rho, real prs) {
   // = beta/(rho cs) = beta/sqrt(rho prs)
   return get_beta(size) / sqrt(rho * prs);
 }
 
-std::pair<real, real> v_tv(real ur, real utheta, real r, real theta, real tstop) {
+IdefixArray4D<real>::host_mirror_type gradp(DataBlockHost &d) {
+  IdefixArray4D<real>::host_mirror_type gradP("gradP_host", 3, d.np_tot[KDIR], d.np_tot[JDIR], d.np_tot[IDIR]);
+
+  auto Vc = d.Vc;
+  auto r = d.x[IDIR]; // Cell-center radius r_i
+  auto dx1 = d.dx[IDIR];
+  auto dx2 = d.dx[JDIR];
+  int k = d.beg[KDIR];
+
+  for (int j = 1; j < d.np_tot[JDIR] - 1; j++) {
+    for (int i = 1; i < d.np_tot[IDIR] - 1; i++) {
+
+      // Distance between cell centers (i-1) and (i+1)
+      real dr_centered = HALF_F * dx1(i - 1) + dx1(i) + HALF_F * dx1(i + 1);
+      real dth_centered = HALF_F * dx2(j - 1) + dx2(j) + HALF_F * dx2(j + 1);
+
+      gradP(IDIR, k, j, i) = (Vc(PRS, k, j, i + 1) - Vc(PRS, k, j, i - 1)) / dr_centered;
+      gradP(JDIR, k, j, i) = (Vc(PRS, k, j + 1, i) - Vc(PRS, k, j - 1, i)) / (r(i) * dth_centered);
+      gradP(KDIR, k, j, i) = ZERO_F;
+    }
+  }
+
+  return gradP;
+}
+
+IdefixArray4D<real>::HostMirror JcrossB(DataBlockHost &d) {
+  // Assuming DataBlockHost d(data); is synced (including d.J if J was computed on device)
+  IdefixArray4D<real>::HostMirror JxB("JxB", 3, d.np_tot[KDIR], d.np_tot[JDIR], d.np_tot[IDIR]);
+
+  int k = d.beg[KDIR];
+  for (int j = d.beg[JDIR]; j < d.end[JDIR]; j++) {
+    for (int i = d.beg[IDIR]; i < d.end[IDIR]; i++) {
+      real Bx1 = HALF_F * (d.Vs(BX1s, k, j, i) + d.Vs(BX1s, k, j, i + 1));
+      real Bx2 = HALF_F * (d.Vs(BX2s, k, j, i) + d.Vs(BX2s, k, j + 1, i));
+      real Bx3 = d.Vc(BX3, k, j, i);
+
+      real Jx1 = HALF_F * (d.J(IDIR, k, j, i) + d.J(IDIR, k, j + 1, i));
+      real Jx2 = HALF_F * (d.J(JDIR, k, j, i) + d.J(JDIR, k, j, i + 1));
+      real Jx3 = 0.25 * (d.J(KDIR, k, j, i) + d.J(KDIR, k, j, i + 1) + d.J(KDIR, k, j + 1, i) + d.J(KDIR, k, j + 1, i + 1));
+
+      JxB(IDIR, k, j, i) = Jx2 * Bx3 - Jx3 * Bx2;
+      JxB(JDIR, k, j, i) = Jx3 * Bx1 - Jx1 * Bx3;
+      JxB(KDIR, k, j, i) = Jx1 * Bx2 - Jx2 * Bx1;
+    }
+  }
+  return JxB;
+}
+
+std::array<real, 3> v_tv(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb, IdefixArray4D<real>::HostMirror &gradP, int k, int j, int i, real tstop) {
+  // Terminal velocity approximation
+  // Delta v = tstop/rho [gradP - J x B]
+  // edit: doesnt work well
+
+  // real deltar = tstop * (gradP(IDIR, k, j, i) - jxb(IDIR, k, j, i)) / d.Vc(RHO, k, j, i);
+  // real deltatheta = tstop * (gradP(JDIR, k, j, i) - jxb(JDIR, k, j, i)) / d.Vc(RHO, k, j, i);
+  // real deltaphi = tstop * (gradP(KDIR, k, j, i) - jxb(KDIR, k, j, i)) / d.Vc(RHO, k, j, i);
+  // real vr = d.Vc(VX1, k, j, i) + deltar;
+  // real vtheta = d.Vc(VX2, k, j, i) + deltatheta;
+  // real vphi = d.Vc(VX3, k, j, i) + deltaphi;
+
+  real vphi = d.Vc(VX3, k, j, i); // frame of reference
+
+  real r = d.x[IDIR](i);
+  real theta = d.x[JDIR](j);
+  real x = r * sin(theta);
+  real ur = d.Vc(VX1, k, j, i);
+  real utheta = d.Vc(VX2, k, j, i);
   real ux = sin(theta) * ur + cos(theta) * utheta;
   real uz = cos(theta) * ur - sin(theta) * utheta;
-  real deltax = tstop * (-sin(theta) / pow(r, 2));
+
+  real deltax = tstop * (-sin(theta) / pow(r, 2) + pow(vphi, 2) / x);
   real deltaz = tstop * (-cos(theta) / pow(r, 2));
   real vx = ux + deltax;
   real vz = uz + deltaz;
@@ -313,10 +380,10 @@ std::pair<real, real> v_tv(real ur, real utheta, real r, real theta, real tstop)
   real vr = sin(theta) * vx + cos(theta) * vz;
   real vtheta = cos(theta) * vx - sin(theta) * vz;
 
-  return {vr, vtheta};
+  return {vr, vtheta, vphi};
 }
 
-void fill_all_upper_cells_with_particles(DataBlockHost &d) {
+void fill_all_upper_cells_with_particles(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb, IdefixArray4D<real>::HostMirror &gradP) {
   int k = d.beg[KDIR];
   int n = -1;
   int jmid = d.np_tot[JDIR] / 2;
@@ -330,20 +397,20 @@ void fill_all_upper_cells_with_particles(DataBlockHost &d) {
         real r = d.x[IDIR](i);
         real theta = d.x[JDIR](j);
         real phi = d.x[KDIR](k);
-        real thetamin = M_PI / 16.0;
+        real thetamin = M_PI / 4.0;
         real thetamax = M_PI / 2.0 - atan(2 * epsilonGlob); // exclude z<2H because CFL to low
         if (n < d.PactiveCount and theta > thetamin and theta < thetamax and r > 10.0 and r < 70.0) {
           n++;
           real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
 
-          auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
+          auto [vr, vtheta, vphi] = v_tv(d, jxb, gradP, k, j, i, tstop);
 
           d.Ps(PX1, n) = r;
           d.Ps(PX2, n) = theta;
           d.Ps(PX3, n) = phi;
           d.Ps(PVX1, n) = vr;
           d.Ps(PVX2, n) = vtheta;
-          d.Ps(PVX3, n) = d.Vc(VX3, k, j, i);
+          d.Ps(PVX3, n) = vphi;
           d.Ps(PMASS, n) = size;
           // the real value would be around 1e-40 in code units. I'm afraid of underflows so I rather put a wrong value (the size in m instead). Dynamics should be independent of mass anyway, as long
           // as there's no feedback
@@ -622,7 +689,19 @@ void Setup::InitFlow(DataBlock &data) {
     }
   }
 
-  fill_all_upper_cells_with_particles(d);
+  d.SyncToDevice();
+  data.SetBoundaries();
+  data.hydro->CalcCurrent();
+  d.SyncFromDevice();
+
+  printf("computing jxb\n");
+  auto jxb = JcrossB(d);
+  printf("computing gradp\n");
+  auto gradP = gradp(d);
+
+  printf("Filling cells with particles\n");
+
+  fill_all_upper_cells_with_particles(d, jxb, gradP);
 
   if (data.haveDust) {
     for (int n = 0; n < data.dust.size(); n++) {
@@ -633,19 +712,20 @@ void Setup::InitFlow(DataBlock &data) {
       for (int k = 0; k < d.np_tot[KDIR]; k++) {
         for (int j = 0; j < d.np_tot[JDIR]; j++) {
           for (int i = 0; i < d.np_tot[IDIR]; i++) {
-            // d.dustVc[n](RHO, k, j, i) = d.Vc(RHO, k, j, i);
             real r = d.x[IDIR][i];
             real theta = d.x[JDIR][j];
 
             real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
-            auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
-
-            // auto [vr, vtheta] = v_tv(d.Vc(VX1, k, j, i), d.Vc(VX2, k, j, i), r, theta, tstop);
+            auto [vr, vtheta, vphi] = v_tv(d, jxb, gradP, k, j, i, tstop);
 
             d.dustVc[n](RHO, k, j, i) = 1.0 / (r * r); // because one particle in each cell, with uniform theta spacing and log radial spacing => rho propto 1/r^2
-            d.dustVc[n](VX1, k, j, i) = vr;
-            d.dustVc[n](VX2, k, j, i) = vtheta;
-            d.dustVc[n](VX3, k, j, i) = d.Vc(VX3, k, j, i);
+            // d.dustVc[n](VX1, k, j, i) = vr;
+            // d.dustVc[n](VX2, k, j, i) = vtheta;
+
+            // terminal velocity is not well defined close to the axis
+            d.dustVc[n](VX1, k, j, i) = 0.0;
+            d.dustVc[n](VX2, k, j, i) = 0.0;
+            d.dustVc[n](VX3, k, j, i) = vphi;
           }
         }
       }
