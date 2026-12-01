@@ -302,65 +302,10 @@ real get_tstop(real size, real rho, real prs) {
   return get_beta(size) / sqrt(rho * prs);
 }
 
-IdefixArray4D<real>::host_mirror_type gradp(DataBlockHost &d) {
-  IdefixArray4D<real>::host_mirror_type gradP("gradP_host", 3, d.np_tot[KDIR], d.np_tot[JDIR], d.np_tot[IDIR]);
-
-  auto Vc = d.Vc;
-  auto r = d.x[IDIR]; // Cell-center radius r_i
-  auto dx1 = d.dx[IDIR];
-  auto dx2 = d.dx[JDIR];
-  int k = d.beg[KDIR];
-
-  for (int j = 1; j < d.np_tot[JDIR] - 1; j++) {
-    for (int i = 1; i < d.np_tot[IDIR] - 1; i++) {
-
-      // Distance between cell centers (i-1) and (i+1)
-      real dr_centered = HALF_F * dx1(i - 1) + dx1(i) + HALF_F * dx1(i + 1);
-      real dth_centered = HALF_F * dx2(j - 1) + dx2(j) + HALF_F * dx2(j + 1);
-
-      gradP(IDIR, k, j, i) = (Vc(PRS, k, j, i + 1) - Vc(PRS, k, j, i - 1)) / dr_centered;
-      gradP(JDIR, k, j, i) = (Vc(PRS, k, j + 1, i) - Vc(PRS, k, j - 1, i)) / (r(i) * dth_centered);
-      gradP(KDIR, k, j, i) = ZERO_F;
-    }
-  }
-
-  return gradP;
-}
-
-IdefixArray4D<real>::HostMirror JcrossB(DataBlockHost &d) {
-  // Assuming DataBlockHost d(data); is synced (including d.J if J was computed on device)
-  IdefixArray4D<real>::HostMirror JxB("JxB", 3, d.np_tot[KDIR], d.np_tot[JDIR], d.np_tot[IDIR]);
-
-  int k = d.beg[KDIR];
-  for (int j = d.beg[JDIR]; j < d.end[JDIR]; j++) {
-    for (int i = d.beg[IDIR]; i < d.end[IDIR]; i++) {
-      real Bx1 = HALF_F * (d.Vs(BX1s, k, j, i) + d.Vs(BX1s, k, j, i + 1));
-      real Bx2 = HALF_F * (d.Vs(BX2s, k, j, i) + d.Vs(BX2s, k, j + 1, i));
-      real Bx3 = d.Vc(BX3, k, j, i);
-
-      real Jx1 = HALF_F * (d.J(IDIR, k, j, i) + d.J(IDIR, k, j + 1, i));
-      real Jx2 = HALF_F * (d.J(JDIR, k, j, i) + d.J(JDIR, k, j, i + 1));
-      real Jx3 = 0.25 * (d.J(KDIR, k, j, i) + d.J(KDIR, k, j, i + 1) + d.J(KDIR, k, j + 1, i) + d.J(KDIR, k, j + 1, i + 1));
-
-      JxB(IDIR, k, j, i) = Jx2 * Bx3 - Jx3 * Bx2;
-      JxB(JDIR, k, j, i) = Jx3 * Bx1 - Jx1 * Bx3;
-      JxB(KDIR, k, j, i) = Jx1 * Bx2 - Jx2 * Bx1;
-    }
-  }
-  return JxB;
-}
-
 std::array<real, 3> v_tv(DataBlockHost &d, int k, int j, int i, real tstop) {
   // Terminal velocity approximation
   // Delta v = tstop/rho [gradP - J x B]
   // edit: doesnt work well
-
-  // real deltar = tstop * (gradP(IDIR, k, j, i) - jxb(IDIR, k, j, i)) / d.Vc(RHO, k, j, i);
-  // real deltatheta = tstop * (gradP(JDIR, k, j, i) - jxb(JDIR, k, j, i)) / d.Vc(RHO, k, j, i);
-  // real deltaphi = tstop * (gradP(KDIR, k, j, i) - jxb(KDIR, k, j, i)) / d.Vc(RHO, k, j, i);
-  // real vr = d.Vc(VX1, k, j, i) + deltar;
-  // real vtheta = d.Vc(VX2, k, j, i) + deltatheta;
-  // real vphi = d.Vc(VX3, k, j, i) + deltaphi;
 
   real r = d.x[IDIR](i);
   real theta = d.x[JDIR](j);
@@ -389,64 +334,6 @@ std::array<real, 3> v_tv(DataBlockHost &d, int k, int j, int i, real tstop) {
   real vtheta = cos(theta) * vx - sin(theta) * vz;
 
   return {vr, vtheta, vphi_ref + vphi};
-}
-
-void fill_all_upper_cells_with_particles(DataBlockHost &d) {
-  int k = d.beg[KDIR];
-  int n = -1;
-  int jmid = d.np_tot[JDIR] / 2;
-  for (int s = 0; s < num_size; s++) {
-    real frac_s = (num_size > 1) ? (real)s / (num_size - 1) : 0.0;
-    real log_size = log10(sizemin) + (log10(sizemax) - log10(sizemin)) * frac_s;
-    real size = pow(10.0, log_size);
-
-    for (int j = 0; j < jmid; j++) {
-      for (int i = 100; i < d.np_tot[IDIR]; i++) {
-        real r = d.x[IDIR](i);
-        real theta = d.x[JDIR](j);
-        real phi = d.x[KDIR](k);
-        real thetamin = M_PI / 4.0;
-        real thetamax = M_PI / 2.0 - atan(2 * epsilonGlob); // exclude z<2H because CFL to low
-        if (n < d.PactiveCount and theta > thetamin and theta < thetamax and r > 10.0 and r < 70.0) {
-          n++;
-          real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
-
-          auto [vr, vtheta, vphi] = v_tv(d, k, j, i, tstop);
-
-          d.Ps(PX1, n) = r;
-          d.Ps(PX2, n) = theta;
-          d.Ps(PX3, n) = phi;
-          d.Ps(PVX1, n) = vr;
-          d.Ps(PVX2, n) = vtheta;
-          d.Ps(PVX3, n) = vphi;
-          d.Ps(PMASS, n) = size;
-          // the real value would be around 1e-40 in code units. I'm afraid of underflows so I rather put a wrong value (the size in m instead). Dynamics should be independent of mass anyway, as long
-          // as there's no feedback
-          d.Ps(DRAGCOEFF, n) = get_beta(size);
-          d.Ps(TSTOP, n) = tstop;
-        }
-      }
-    }
-    printf("s = %.1e m done\n", size);
-    printf("Initialized %d particles so far.\n", n + 1);
-  }
-
-  while (n < d.PactiveCount) { // toss em
-    n++;
-
-    d.Ps(PX1, n) = 1.0001;
-    d.Ps(PX2, n) = M_PI;
-    d.Ps(PX3, n) = 0.0;
-    d.Ps(PVX1, n) = -1.0;
-    d.Ps(PVX2, n) = 0.0;
-    d.Ps(PVX3, n) = 0.0;
-    d.Ps(PMASS, n) = 1.0;
-    // the real value would be around 1e-40 in code units. I'm afraid of underflows so I rather put a wrong value (the size in m instead). Dynamics should be independent of mass anyway, as long as
-    // there's no feedback
-    d.Ps(DRAGCOEFF, n) = 1.0;
-    d.Ps(TSTOP, n) = 1.0;
-  }
-  printf("Initialized %d particles\n", n + 1);
 }
 
 void wedge(DataBlockHost &d) {
@@ -684,19 +571,7 @@ void Setup::InitFlow(DataBlock &data) {
     }
   }
 
-  // d.SyncToDevice();
-  // data.SetBoundaries();
-  // data.hydro->CalcCurrent();
-  // d.SyncFromDevice();
-
-  // printf("computing jxb\n");
-  // auto jxb = JcrossB(d);
-  // printf("computing gradp\n");
-  // auto gradP = gradp(d);
-
   printf("Filling cells with particles\n");
-
-  // fill_all_upper_cells_with_particles(d, jxb, gradP);
   wedge(d);
 
   if (data.haveDust) {
