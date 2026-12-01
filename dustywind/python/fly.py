@@ -5,7 +5,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 
-runName = "test3_1em4_b1e3"
+runName = "1Mtv_b1e4"
 
 
 def size(v):
@@ -182,7 +182,7 @@ if __name__ == "__main__":
 
     same_r = uids_grid[0, :, :].flatten()
     same_angle = uids_grid[:, 0, :].flatten()
-    same_size = uids_grid[:, :, 0:2].flatten()
+    same_size = uids_grid[:, :, 1].flatten()
 
     same_pos = [uid for uid in same_r if uid in same_angle]
     uids = same_pos
@@ -191,8 +191,8 @@ if __name__ == "__main__":
     # uids = list(same_r)
     # uids = [list(same_pos)[0]]
     # uids = list(same_size)
-    uids = "all"
-    uids = [100]
+    # uids = "all"
+    # uids = [100]
 
     eps = float(runContext.inidata["Setup"]["epsilon"])
     betamid = float(runContext.inidata["Setup"]["beta"])
