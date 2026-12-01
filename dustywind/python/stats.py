@@ -81,7 +81,7 @@ def colors(ds):
 
 RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 project = "dustywind"
-runName = "1e6_b1e3"
+runName = "1M_tv_b1e3"
 
 runContext = appl.Context(
     runName=runName,
@@ -130,6 +130,7 @@ yearsmax = 1e3
 
 
 def get_particles_below_vesc(ds):
+    # v = np.sqrt(ds["vx1"].data ** 2 + ds["vx2"].data ** 2 + ds["vx3"].data ** 2)
     v = np.sqrt(ds["vx1"].data ** 2 + ds["vx2"].data ** 2 + ds["vx3"].data ** 2)
     remaining = v / formulas.escape_velocity(ds) < 1.0
     return remaining
@@ -144,20 +145,20 @@ def histsize(ax, ds, on, pipeline):
     # Plot one point per discrete size (use 'o-' for line + markers, or 'o' for points only)
     ax.plot(unique_sizes, counts, "o-", markersize=4, label="Initial ditribution")
 
-    # Using interpolation
-    uids = the_greatest_detector_of_the_death_that_kills_ever_created(
-        pipeline, yearsmax
-    )
-    duids = dst["uid"].data
-    mask = np.isin(duids, uids)
-    unique_sizes, counts = np.unique(sizes[mask], return_counts=True)
-    ax.plot(
-        unique_sizes,
-        counts,
-        "o-",
-        markersize=4,
-        label=f"After interpolating trajectory, guess these particles will still be inside the grid at {yearsmax:.0e} yr",
-    )
+    # # Using interpolation
+    # uids = the_greatest_detector_of_the_death_that_kills_ever_created(
+    #     pipeline, yearsmax
+    # )
+    # duids = dst["uid"].data
+    # mask = np.isin(duids, uids)
+    # unique_sizes, counts = np.unique(sizes[mask], return_counts=True)
+    # ax.plot(
+    #     unique_sizes,
+    #     counts,
+    #     "o-",
+    #     markersize=4,
+    #     label=f"After interpolating trajectory, guess these particles will still be inside the grid at {yearsmax:.0e} yr",
+    # )
 
     # At this timestep, which ones have reach escape velocity?
     sizes = formulas.size(ds)
@@ -183,7 +184,7 @@ def histsize(ax, ds, on, pipeline):
 
 def hist_st(ax, ds, on, pipeline):
     bins = num_size
-    bins = np.logspace(-6, 0.5, bins)
+    bins = np.logspace(-6, 2, bins)
 
     dst = runContext.datatest_particles
     st = formulas.St(dst)
@@ -224,6 +225,38 @@ def hist_st(ax, ds, on, pipeline):
     ax.grid()
 
 
+def hist_v(ax, ds, on, pipeline):
+    bins = num_size
+    bins = np.logspace(-6, 0.5, bins)
+
+    v = np.sqrt(ds["vx1"].data ** 2 + ds["vx2"].data ** 2)
+
+    # uids = the_greatest_detector_of_the_death_that_kills_ever_created(
+    #     pipeline, yearsmax
+    # )
+    # duids = ds["uid"].data
+    # mask = np.isin(duids, uids)
+    # ax.hist(
+    #     st[mask],
+    #     label=f"After interpolating trajectory, guess these particles will still be inside the grid at {yearsmax:.0e} yr",
+    #     bins=bins,
+    #     histtype="step",
+    # )
+
+    ax.hist(
+        v,
+        bins=100,
+        histtype="step",
+        color="green",
+    )
+
+    ax.set_xlabel(r"Velocity")
+    ax.set_ylabel(r"Number of particles")
+    ax.set_ylim(1, 1e6)
+    ax.set_xlim(0.0, 2.0)
+    ax.grid()
+
+
 quantities = [
     # appl.PartQuantity(
     #     "v_vesc",
@@ -251,6 +284,15 @@ quantities = [
         xscale="log",
         yscale="log",
     ),
+    # appl.CustomQuantity(
+    #     "v",
+    #     r"$v$",
+    #     title="Velocity distribution",
+    #     plot_coords=[0, 2],
+    #     customize=hist_v,
+    #     # xscale="log",
+    #     yscale="log",
+    # ),
 ]
 
 uids_grid = np.arange(num_r * num_theta * num_size).reshape(num_r, num_theta, num_size)
@@ -282,9 +324,7 @@ densityFloor = float(runContext.inidata["Setup"]["densityFloor"])
 
 fig1 = appl.Fig(quantities)
 
-pipeline = appl.Pipeline(
-    runContext, [fig1], particles_requested=True, custom_name="stats"
-)
+pipeline = appl.Pipeline(runContext, [fig1], custom_name="stats")
 
 
 def v_vesc(ds):
