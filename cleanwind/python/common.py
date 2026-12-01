@@ -26,7 +26,7 @@ def cartesian_components(r, theta, ur, utheta):
 def float_to_latex(num: float) -> str:
     """
     Converts a float (including scientific notation like 4e3)
-    into a LaTeX formatted string: $4 \cdot 10^3$.
+    into a LaTeX formatted string: $4.10^3$.
     """
     if num == 0:
         return "0"
@@ -78,13 +78,68 @@ def curl_phi(r, theta, u_r, u_theta, acc=2):
     return w_phi[:, :, np.newaxis] if is_3d else w_phi
 
 
+def curl_z(r, theta, u_phi, acc=2):
+    """
+    Cartesian z-component of the curl from axisymmetric spherical components:
+    w_r     = (1 / (r * sin(theta))) * d(u_phi * sin(theta))/dtheta
+    w_theta = -(1 / r) * d(r * u_phi)/dr
+    w_z     = w_r * cos(theta) - w_theta * sin(theta)
+    """
+    is_3d = u_phi.ndim == 3 and u_phi.shape[-1] == 1
+    u_phi_2d = u_phi.squeeze(axis=-1) if is_3d else u_phi
+
+    assert r.ndim == 1 and theta.ndim == 1
+
+    rgrid, thetagrid = np.meshgrid(r, theta, indexing="ij")
+    sin_t = np.sin(thetagrid)
+    cos_t = np.cos(thetagrid)
+
+    d_dr = Diff(0, r, periodic=False, acc=acc)
+    d_dtheta = Diff(1, theta, periodic=False, acc=acc)
+
+    w_r = d_dtheta(u_phi_2d * sin_t) / (rgrid * sin_t)
+    w_theta = -d_dr(rgrid * u_phi_2d) / rgrid
+
+    w_z = w_r * cos_t - w_theta * sin_t
+    return w_z[:, :, np.newaxis] if is_3d else w_z
+
+
+def curl_x(r, theta, u_r, u_theta, u_phi, phi=0.0, acc=2):
+    """
+    Cartesian x-component of the curl from axisymmetric spherical components:
+    w_x = (w_r * sin(theta) + w_theta * cos(theta)) * cos(phi) - w_phi * sin(phi)
+    """
+    is_3d = u_r.ndim == 3 and u_r.shape[-1] == 1
+
+    u_r_2d = u_r.squeeze(axis=-1) if is_3d else u_r
+    u_theta_2d = u_theta.squeeze(axis=-1) if is_3d else u_theta
+    u_phi_2d = u_phi.squeeze(axis=-1) if is_3d else u_phi
+
+    assert r.ndim == 1 and theta.ndim == 1
+
+    rgrid, thetagrid = np.meshgrid(r, theta, indexing="ij")
+    sin_t = np.sin(thetagrid)
+    cos_t = np.cos(thetagrid)
+
+    d_dr = Diff(0, r, periodic=False, acc=acc)
+    d_dtheta = Diff(1, theta, periodic=False, acc=acc)
+
+    w_r = d_dtheta(u_phi_2d * sin_t) / (rgrid * sin_t)
+    w_theta = -d_dr(rgrid * u_phi_2d) / rgrid
+    w_phi = (d_dr(rgrid * u_theta_2d) - d_dtheta(u_r_2d)) / rgrid
+
+    w_x = (w_r * sin_t + w_theta * cos_t) * np.cos(phi) - w_phi * np.sin(phi)
+    return w_x[:, :, np.newaxis] if is_3d else w_x
+
+
 class WindyDisk:
-    def __init__(self, inidata, grid, r=50):
+    def __init__(self, inidata, grid, z=0.0, r=50):
         """
         Accretion rate at radius r
         """
         self.inidata = inidata
         self.r = r
+        self.z = z
         self.grid = grid
 
         Hideal = self.inidata["Setup"]["Hideal"]
@@ -171,94 +226,65 @@ class WindyDisk:
 
     #     psi = lhs + np.asarray(rhs)
     #     return psi
-    def flux_function(self, v, z=0, verify=True, rtol=1e-2):
+    def flux_function(self, v, verify=True, rtol=1e-2):
         """
-        Compute the poloidal magnetic flux function Psi(r, z) at constant altitude z
-        evaluated directly on self.grid.X1_med (Roberts & Latter 2026 Eq. 23).
+        Poloidal magnetic flux Psi(r, z) at constant height z,
+        evaluated at spherical cell-center radii r = self.grid.X1_med.
         """
-        r_faces = self.grid.X1
-        theta_faces = self.grid.X2
-        r_med = self.grid.X1_med
-        theta_med = self.grid.X2_med
+        z = self.z
+        r_grid = self.grid.X1_med
+        th_grid = self.grid.X2_med
+        r_min, th_min, th_max = self.grid.X1[0], self.grid.X2[0], self.grid.X2[-1]
 
         br = np.squeeze(v["BX1"].data)
-        btheta = np.squeeze(v["BX2"].data)
-
-        assert br.shape == (len(r_med), len(theta_med)), (
-            f"BX1 shape {br.shape} != {(len(r_med), len(theta_med))}"
-        )
-        assert btheta.shape == (len(r_med), len(theta_med)), (
-            f"BX2 shape {btheta.shape} != {(len(r_med), len(theta_med))}"
-        )
-
+        bth = np.squeeze(v["BX2"].data)
         interp_br = RegularGridInterpolator(
-            (r_med, theta_med), br, bounds_error=False, fill_value=None
+            (r_grid, th_grid), br, bounds_error=False, fill_value=None
         )
         interp_bth = RegularGridInterpolator(
-            (r_med, theta_med), btheta, bounds_error=False, fill_value=None
+            (r_grid, th_grid), bth, bounds_error=False, fill_value=None
         )
 
-        r0 = r_faces[0]
+        def spherical_cap_flux(r, th_end):
+            th = np.linspace(th_min, th_end, 500)
+            br_arc = interp_br(np.column_stack([np.full_like(th, r), th]))
+            return np.trapezoid(r**2 * np.sin(th) * br_arc, th)
 
-        # 1. Inner boundary flux along r = r0 from theta_min to theta_0 = arccos(z / r0)
-        if abs(z) < r0:
-            theta_0 = np.arccos(z / r0)
-            assert theta_faces[0] <= theta_0 <= theta_faces[-1], (
-                f"theta_0={theta_0:.3f} outside grid [{theta_faces[0]:.3f}, {theta_faces[-1]:.3f}]."
-            )
-            th_cap = np.linspace(theta_faces[0], theta_0, 500)
-            br_cap = interp_br(np.column_stack([np.full_like(th_cap, r0), th_cap]))
-            psi_inner = np.trapezoid(r0**2 * np.sin(th_cap) * br_cap, th_cap)
-            r_start = r0
+        # 1. Starting point (r_start) and inner boundary flux (psi_0)
+        if abs(z) < r_min:
+            r_start = r_min
+            psi_0 = spherical_cap_flux(r_min, np.arccos(z / r_min))
         else:
-            psi_inner = 0.0
             r_start = abs(z)
+            psi_0 = 0.0
 
-        # 2. Integrate horizontally along z = const at X1_med radii
-        psi = np.full_like(r_med, np.nan, dtype=float)
-        valid = r_med >= r_start
-        r_valid = r_med[valid]
-        th_valid = np.arccos(np.clip(z / r_valid, -1.0, 1.0))
-        in_theta = (th_valid >= theta_faces[0]) & (th_valid <= theta_faces[-1])
+        # 2. Select the target radii from r_grid where plane z is inside the domain
+        th_at_z = np.arccos(np.clip(z / r_grid, -1.0, 1.0))
+        valid = (r_grid >= r_start) & (th_at_z >= th_min) & (th_at_z <= th_max)
+        r_eval = r_grid[valid]
 
-        r_valid = r_valid[in_theta]
-        assert len(r_valid) > 0, f"No grid cells intersect altitude z={z}."
+        # 3. Integrate R * B_z dR from r_start out to each radius in r_eval
+        r_path = np.r_[r_start, r_eval]
+        R_path = np.sqrt(np.maximum(0.0, r_path**2 - z**2))
+        th_path = np.arccos(np.clip(z / r_path, -1.0, 1.0))
 
-        # Prepend r_start so the integration starts cleanly at the inner boundary
-        prepend = r_valid[0] > r_start
-        r_int = np.insert(r_valid, 0, r_start) if prepend else r_valid
-        R_int = np.sqrt(np.maximum(0.0, r_int**2 - z**2))
-        th_int = np.arccos(np.clip(z / r_int, -1.0, 1.0))
+        pts = np.column_stack([r_path, th_path])
+        bz = interp_br(pts) * np.cos(th_path) - interp_bth(pts) * np.sin(th_path)
+        psi_path = psi_0 + cumulative_trapezoid(R_path * bz, R_path, initial=0.0)
 
-        pts = np.column_stack([r_int, th_int])
-        bz_int = interp_br(pts) * np.cos(th_int) - interp_bth(pts) * np.sin(th_int)
+        # 4. Write results back onto the full r_grid (NaN outside valid domain)
+        psi = np.full_like(r_grid, np.nan, dtype=np.float32)
+        psi[valid] = psi_path[1:]
 
-        psi_int = psi_inner + cumulative_trapezoid(R_int * bz_int, R_int, initial=0.0)
-
-        out_mask = np.zeros_like(r_med, dtype=bool)
-        out_mask[np.where(valid)[0][in_theta]] = True
-        psi[out_mask] = psi_int[1:] if prepend else psi_int
-
-        # 3. Solenoidal (div B = 0) check at the outermost valid cell
+        # 5. Optional div(B)=0 sanity check at the outermost valid radius
         if verify:
-            idx_last = np.where(out_mask)[0][-1]
-            r_out = r_med[idx_last]
-            th_out = np.arccos(z / r_out)
-
-            th_check = np.linspace(theta_faces[0], th_out, 500)
-            br_check = interp_br(
-                np.column_stack([np.full_like(th_check, r_out), th_check])
+            psi_sphere = spherical_cap_flux(r_eval[-1], th_at_z[valid][-1])
+            err = abs(psi_path[-1] - psi_sphere) / max(
+                np.nanmax(np.abs(psi)), abs(psi_sphere), 1e-12
             )
-            psi_arc = np.trapezoid(r_out**2 * np.sin(th_check) * br_check, th_check)
+            assert err < rtol, f"Flux mismatch at z={z}: {err:.2%} > {rtol:.2%}"
 
-            scale = max(np.nanmax(np.abs(psi)), np.abs(psi_arc), 1e-12)
-            rel_err = abs(psi[idx_last] - psi_arc) / scale
-            assert rel_err < rtol, (
-                f"Flux check failed at z={z}: horizontal={psi[idx_last]:.6e}, "
-                f"spherical_arc={psi_arc:.6e} (rel_err={rel_err:.2%})."
-            )
-
-        return np.astype(psi, np.float32)
+        return psi
 
     def Sigma(self, v):
         """
@@ -390,6 +416,7 @@ class FluxTransport:
     def __init__(self, grid, ds):
         r, theta = grid.X1_med, grid.X2_med
         self.r, self.theta = r, theta
+        self.rl, self.thetal = grid.X1, grid.X2
         self.vx, self.vz = cartesian_components(
             r, theta, ds["VX1"].data, ds["VX2"].data
         )
@@ -399,13 +426,38 @@ class FluxTransport:
         self.ds = ds
 
         self.Jphi = np.squeeze(curl_phi(r, theta, ds["BX1"].data, ds["BX2"].data))
-        print(self.ds["AM"].data)
+        self.Jx = np.squeeze(
+            curl_x(r, theta, ds["BX1"].data, ds["BX2"].data, ds["BX3"].data)
+        )
+        self.Jz = np.squeeze(curl_z(r, theta, ds["BX3"].data))
 
         self._advection_term = self.vx - (self.vz * self.Bx) / self.Bz
 
         self._ohmic_term = np.squeeze(self.ds["ETA"].data) * self.Jphi / self.Bz
 
-        self._ambipolar_term = np.squeeze(self.ds["AM"].data) * self.Jphi * self.Bz
+        self._ambipolar_term_1 = np.squeeze(self.ds["AM"].data) * self.Jphi * (self.Bz)
+
+        self._ambipolar_term_2 = (
+            np.squeeze(self.ds["AM"].data) * self.Jphi * (self.Bx**2 / self.Bz)
+        )
+
+        self._ambipolar_term_3 = -np.squeeze(self.ds["AM"].data * ds["BX3"].data) * (
+            self.Jz
+        )
+        self._ambipolar_term_4 = -np.squeeze(self.ds["AM"].data * ds["BX3"].data) * (
+            self.Jx * self.Bx / self.Bz
+        )
+
+        self.formulas = {
+            "Advection": r"$\frac{1}{B_z} (v_R B_z - v_z B_R)$",
+            "Ohm": r"$\frac{\eta_\mathrm{O}}{B_z} J_\phi$",
+            "Ambipolar 1": r"$\frac{\eta_\mathrm{A}}{B^2 B_z} J_\phi B_z^2$",
+            "Ambipolar 2": r"$\frac{\eta_\mathrm{A}}{B^2 B_z} J_\phi B_R^2$",
+            "Ambipolar 3": r"$-\frac{\eta_\mathrm{A}}{B^2 B_z} B_\phi (J_z B_z)$",
+            "Ambipolar 4": r"$-\frac{\eta_\mathrm{A}}{B^2 B_z} B_\phi (J_R B_R)$",
+            "idefix": r"$\frac{E_\phi}{B_z}$",
+            "Gressel": r"Gressel",
+        }
 
     def at(self, x: float, Z: np.ndarray):
         assert x > 0
@@ -423,13 +475,47 @@ class FluxTransport:
         return interpolate(self.r, self.theta, self._ohmic_term)(self.points)
 
     @property
-    def ambipolar_term(self):
-        return interpolate(self.r, self.theta, self._ambipolar_term)(self.points)
+    def ambipolar_term_1(self):
+        return interpolate(self.r, self.theta, self._ambipolar_term_1)(self.points)
+
+    @property
+    def ambipolar_term_2(self):
+        return interpolate(self.r, self.theta, self._ambipolar_term_2)(self.points)
+
+    @property
+    def ambipolar_term_3(self):
+        return interpolate(self.r, self.theta, self._ambipolar_term_3)(self.points)
+
+    @property
+    def ambipolar_term_4(self):
+        return interpolate(self.r, self.theta, self._ambipolar_term_4)(self.points)
 
     @property
     def total(self):
         return interpolate(
             self.r,
             self.theta,
-            self._advection_term + self._ohmic_term + self._ambipolar_term,
+            self._advection_term
+            + self._ohmic_term
+            + self._ambipolar_term_1
+            + self._ambipolar_term_2
+            + self._ambipolar_term_3
+            + self._ambipolar_term_4,
         )(self.points)
+
+    @property
+    def gressel(self):
+        return interpolate(
+            self.r,
+            self.theta,
+            self._advection_term + self._ohmic_term + self._ambipolar_term_1,
+        )(self.points)
+
+    @property
+    def from_idefix(self):
+        # self._from_idefix = np.squeeze(self.ds["EPHI"].data) / self.Bz
+
+        # Ex3 is defined at cell edges!
+        return interpolate(
+            self.rl[:-1], self.thetal[:-1], np.squeeze(self.ds["EPHI"].data)
+        )(self.points) / interpolate(self.r, self.theta, self.Bz)(self.points)
