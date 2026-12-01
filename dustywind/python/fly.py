@@ -5,7 +5,7 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 
-runName = "test2_b1e3"
+runName = "test3_1em4_b1e3"
 
 
 def size(v):

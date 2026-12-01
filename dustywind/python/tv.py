@@ -8,7 +8,7 @@ from tools import Tools
 RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 
 project = "dustywind"
-runName = "test2_fluid_b1e3"
+runName = "test3_fluid_1em3_b1e3"
 
 runContext = appl.Context(
     runName=runName,
@@ -101,16 +101,10 @@ def inspect_particle_initialvelocity(ax, ds1, nb, pipeline):
     print(ii, jj)
 
     VX1.append(float(ds1["VX1"].data[ii, jj, 0]))
-    print(VX1)
     T.append(runContext.years_all[nb])
 
     ax.plot(T, VX1)
     ax.set_xlim(0, runContext.years_all[-1])
-    # fig = ax.get_figure()
-    # fig.colorbar(sc, label="size (um)")
-
-    # ax.set_xlim(runContext.grid.xmin, runContext.grid.xmax)
-    # ax.set_ylim(runContext.grid.ymin, runContext.grid.ymax)
 
 
 def dvphi(ds):
@@ -121,24 +115,9 @@ def dvphi(ds):
 
 
 if __name__ == "__main__":
-    # uids = list(uids_grid.flatten()[::10])
-    # same_pos = [uid for uid in same_r if uid in same_angle and uid in same_size]
-    # uids = list(same_r)
-    # uids = [list(same_pos)[0]]
-    # uids = list(same_size)
-    # uids = "all"
-
     eps = float(runContext.inidata["Setup"]["epsilon"])
     betamid = float(runContext.inidata["Setup"]["beta"])
     densityFloor = float(runContext.inidata["Setup"]["densityFloor"])
-
-    # def title(ax, v, nb):
-    #     fig = ax.get_figure()
-    #     fig.suptitle(rf"$t={float_to_latex(runContext.times_all[nb] / (2 * np.pi))}$ yr")
-
-    # def totaddmass(v):
-    #     dr, dtheta = np.meshgrid(np.diff(v.rl), np.diff(v.thetal))
-    #     return np.sum(v.data["addedMass"] * Rgrid * dr * dtheta)
 
     quantities = [
         appl.MapMovie2D(
@@ -153,7 +132,6 @@ if __name__ == "__main__":
             ymax=50,
             norm="log",
             uids=uids,
-            # parts_color=colors,
         ),
         appl.MapMovie2D(
             "deltavphi",
@@ -166,34 +144,10 @@ if __name__ == "__main__":
             ymin=0,
             ymax=50,
             bounds=[-1e-1, 1e-1],
-            # norm="log",
-            # uids=uids,
-            # parts_color=colors,
         ),
-        # appl.CustomQuantity(
-        #     "scatter",
-        #     # r"$Size distribution$",
-        #     title="vr",
-        #     plot_coords=[0, 1],
-        #     customize=inspect_particle_initialvelocity,
-        #     # ymin=0,
-        #     # ymax=20,
-        #     # xmin=0,
-        #     # xmax=40,
-        #     # xmin=0,
-        #     # xmax=100,
-        #     # ymin=0,
-        #     # ymax=50,
-        # ),
     ]
 
-    # for qty in quantities:
-    #     qty.uids = uids
-    #     qty.parts_color = colors
     fig1 = appl.Fig(quantities)
-    # fig1.axes[0, 0].xmin = 0
-
-    custom_fields2D = []
 
     # Initialize context
     # Inject ONLY the 2D fields into the pipeline

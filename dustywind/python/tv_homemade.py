@@ -1,100 +1,181 @@
 import os
+
 import appl
-import matplotlib
+import geometry
 import matplotlib.pyplot as plt
 import numpy as np
+from fieldlines import FieldLines
+from tools import Tools
 
-runName = "fluidtv_b1e3"
 RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 
+fluid = "fluid0_1em4_b1e3"
+particles = "test3_1em4_b1e3"
 project = "dustywind"
 
 runContext = appl.Context(
-    runName=runName,
+    runName=fluid,
     projectPath=f"{RUNS_FOLDER_PATH}/{project}",
 )
 grid = runContext.grid
-
 epsilon = float(runContext.inidata["Setup"]["epsilon"])
-num_r = int(runContext.inidata["Particles"]["num_r"])
-num_theta = int(runContext.inidata["Particles"]["num_theta"])
-num_size = int(runContext.inidata["Particles"]["num_size"])
 
-uids_grid = np.arange(num_r * num_theta * num_size).reshape(num_r, num_theta, num_size)
+all_h = [5, 5.5, 6.0]
+cols = len(all_h)
+fig, all_axes = plt.subplots(3, cols, sharex=True, sharey="row", figsize=(10, 8))
 
-same_r = uids_grid[0, :, :].flatten()
-same_angle = uids_grid[:, 0, :].flatten()
-same_size = uids_grid[:, :, 4:].flatten()
+part_ctx = appl.Context(
+    runName=particles,
+    projectPath=f"{RUNS_FOLDER_PATH}/{project}",
+)
+pds = part_ctx.datatest_particles
+particles_nb = len(pds["x1"].data)
 
-same_pos = [uid for uid in same_r if uid in same_angle]
-uids = same_pos
+# Let's choose a particle
+R0 = 15
+all_R0 = []
+all_z0 = []
+uids = []
+
+for col, h0 in enumerate(all_h):
+    axs = all_axes[:, col]
+    z0 = R0 * epsilon * h0
+
+    uid = Tools(pds).find_particle_at(R0, z0)
+    uids.append(uid)
+
+    r, theta = pds["x1"].data[uid], pds["x2"].data[uid]
+    vr = pds["vx1"].data[uid]
+    vtheta = pds["vx2"].data[uid]
+    vphi = pds["vx3"].data[uid]
+
+    x, z = r * np.sin(theta), r * np.cos(theta)
+    H = epsilon * x
+
+    all_R0.append(x)
+    all_z0.append(z)
+
+    ts = pds["tstop"].data[uid]
+    st = ts * x ** (-1.5)
+
+    assert z / H > 5
+    assert z / H < 7
+    print(f"x={x:.1e}")
+    print(f"z/H={z / H:.1e}")
+
+    # Identify the cell
+    ii = np.searchsorted(grid.X1_med, r)
+    jj = np.searchsorted(grid.X2_med, theta)
+
+    VX1, VX2, VX3, T = [], [], [], []
+#     for nb in range(0, min(1000, runContext.number_outputs_all), 10):
+#         ds1 = runContext.detector.get_dataset_gas(nb)
+#         print(nb)
+
+#         VX1.append(ds1["DUST0_VX1"].data[ii, jj, 0])
+#         VX2.append(ds1["DUST0_VX2"].data[ii, jj, 0])
+#         VX3.append(ds1["DUST0_VX3"].data[ii, jj, 0])
+
+#         T.append(runContext.years_all[nb])
+
+#     for i, name in enumerate([r"$v_r$", r"$v_\theta$", r"$v_\phi$"]):
+#         axs[i].set_ylabel(name)
+#     axs[0].plot(
+#         T, VX1, color="orange", label="Gas velocity at particle initial position"
+#     )
+#     axs[0].axhline(y=vr, color="blue", label="Particle intial velocity")
+#     axs[0].set_ylim(0, 1.2 * vr)
+#     axs[1].plot(
+#         T, VX2, color="orange", label="Gas velocity at particle initial position"
+#     )
+#     axs[1].axhline(y=vtheta, color="blue", label="Particle intial velocity")
+#     axs[1].set_ylim(1.2 * vtheta, 0)
+#     (l1,) = axs[2].plot(
+#         T, VX3, color="orange", label="Gas velocity at particle initial position"
+#     )
+#     l2 = axs[2].axhline(y=vphi, color="blue", label="Particle intial velocity")
+#     axs[2].set_ylim(0, 1.2 * vphi)
+
+#     axs[2].set_xlabel(r"$t \quad [t_\mathrm{in}]$ ")
+
+#     for ax in axs:
+#         ax.grid()
+#         ax.set_xlim(np.min(T), np.max(T))
+#     axs[0].set_title(
+#         rf" $x={x:.0f}\,\mathrm{{au}},x={z / H:.1f}H \quad (\mathrm{{St}}={st:.2f})$"
+#     )
+# ax.legend(
+#     [l1, l2], ["Gas velocity at particle initial position", "Particle intial velocity"]
+# )
+# fig.suptitle(f"Terminal velocity check for {cols} different heights")
+# path = f"/home/dp316/dp316/dc-fang1/IdefixRuns/dustywind/python/{particles}.png"
+# fig.savefig(path, dpi=300)
+# print(path)
+
+# gather particles position
+partx = {}
+partz = {}
+for uid in uids:
+    partx[uid] = []
+    partz[uid] = []
+
+for nb in range(part_ctx.number_outputs_all):
+    pds = part_ctx.detector.get_dataset_particles(nb, geometry="spherical")
+    for uid in uids:
+        ii = np.where(pds["uid"].data == uid)[0][0]
+        r = pds["x1"].data[ii]
+        theta = pds["x2"].data[ii]
+
+        x, z = geometry.sph_to_cart(r, theta)
+        partx[uid].append(x)
+        partz[uid].append(z)
 
 
-VX1, VX2, VX3, T = [], [], [], []
-fig, axs = plt.subplots(3, sharex=True)
-
-ds = runContext.datatest_particles
-
-# Let's find a particle that is a convenient position:
-# r = 10, z = 5H ?
-R0 = 10
-z0 = 5 * epsilon * R0
-
-Found = False
-for uid in range(int(1e6)):
-    r, theta = (
-        ds["x1"].data[uid],
-        ds["x2"].data[uid],
+def custom_streamline(ax, ds, nb, pipeline):
+    fl = FieldLines(
+        grid.X1_med,
+        grid.X2_med,
+        np.squeeze(ds["DUST0_VX1"].data),
+        np.squeeze(ds["DUST0_VX2"].data),
     )
-    z = r * np.cos(theta)
-    x = r * np.sin(theta)
-    if abs(x - R0) < 1e-1 and abs(z - 1.05 * z0) < 5e-2:
-        print("found")
-        Found = True
-        break
 
-if Found == False:
-    raise ValueError
+    tail = min(part_ctx.number_outputs_all, nb)
+    for uid in uids:
+        (lpart,) = ax.plot(partx[uid][:tail], partz[uid][:tail], color="blue")
+        x0, z0 = partx[uid][0], partz[uid][0]
 
-uids = [uid]
+        X, Z = fl.solve(x0, z0)
+        (lfl,) = ax.plot(X, Z, color="orange", ls="--", alpha=0.7)
 
-vr = ds["vx1"].data[uids]
-vtheta = ds["vx2"].data[uids]
-vphi = ds["vx3"].data[uids]
+    ax.legend([lpart, lfl], ["Particle trajectory", "Streamline"], loc="lower right")
 
 
-print(vr)
-print(f"r={r}, theta={theta}")
+if __name__ == "__main__":
+    eps = float(runContext.inidata["Setup"]["epsilon"])
+    betamid = float(runContext.inidata["Setup"]["beta"])
+    densityFloor = float(runContext.inidata["Setup"]["densityFloor"])
 
-H = epsilon * x
-print(f"cyl radius is {x}")
-print(f"altitude is {z / H}")
+    quantities = [
+        appl.MapMovie2D(
+            "DUST0_RHO",
+            r"$\rho$",
+            title="Dust density",
+            plot_coords=[0, 0],
+            streamlines=["DUST0_VX1", "DUST0_VX2"],
+            style_kwargs={"cmap": "inferno"},
+            customize=custom_streamline,
+            ymin=0,
+            ymax=50,
+            norm="log",
+        ),
+    ]
 
-ii = np.searchsorted(grid.X1_med, r)
-jj = np.searchsorted(grid.X2_med, theta)
+    fig1 = appl.Fig(quantities)
 
-
-for nb in range(runContext.number_outputs_all):
-    ds1 = runContext.detector.get_dataset_gas(nb)
-
-    VX1.append(ds1["DUST0_VX1"].data[ii, jj, 0])
-    VX2.append(ds1["DUST0_VX2"].data[ii, jj, 0])
-    VX3.append(ds1["DUST0_VX3"].data[ii, jj, 0])
-
-    # print(VX1)
-    T.append(runContext.years_all[nb])
-
-axs[0].plot(T, VX1)
-axs[0].axhline(y=vr)
-axs[1].plot(T, VX2)
-axs[1].axhline(y=vtheta)
-axs[2].plot(T, VX3)
-axs[2].axhline(y=vphi)
-
-for ax in axs:
-    ax.grid()
-# for ax in axs:
-# ax.set_ylim(0, None)
-path = f"/home/dp316/dp316/dc-fang1/IdefixRuns/dustywind/python/{runName}.png"
-fig.savefig(path)
-print(path)
+    # Initialize context
+    # Inject ONLY the 2D fields into the pipeline
+    pipeline = appl.Pipeline(
+        runContext,
+        [fig1],
+    )
+    pipeline.run()

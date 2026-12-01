@@ -350,7 +350,7 @@ IdefixArray4D<real>::HostMirror JcrossB(DataBlockHost &d) {
   return JxB;
 }
 
-std::array<real, 3> v_tv(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb, IdefixArray4D<real>::HostMirror &gradP, int k, int j, int i, real tstop) {
+std::array<real, 3> v_tv(DataBlockHost &d, int k, int j, int i, real tstop) {
   // Terminal velocity approximation
   // Delta v = tstop/rho [gradP - J x B]
   // edit: doesnt work well
@@ -362,8 +362,6 @@ std::array<real, 3> v_tv(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb,
   // real vtheta = d.Vc(VX2, k, j, i) + deltatheta;
   // real vphi = d.Vc(VX3, k, j, i) + deltaphi;
 
-  real vphi = d.Vc(VX3, k, j, i); // frame of reference
-
   real r = d.x[IDIR](i);
   real theta = d.x[JDIR](j);
   real x = r * sin(theta);
@@ -372,18 +370,28 @@ std::array<real, 3> v_tv(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb,
   real ux = sin(theta) * ur + cos(theta) * utheta;
   real uz = cos(theta) * ur - sin(theta) * utheta;
 
-  real deltax = tstop * (-sin(theta) / pow(r, 2) + pow(vphi, 2) / x);
+  real vphi_ref = d.Vc(VX3, k, j, i); // frame of reference
+  real Omegaref = vphi_ref / x;
+
+  // z-component: ez
   real deltaz = tstop * (-cos(theta) / pow(r, 2));
-  real vx = ux + deltax;
   real vz = uz + deltaz;
+
+  // R, phi component
+  real grav_R = -sin(theta) / pow(r, 2);
+  real centrifugal = pow(vphi_ref, 2) / x;
+  real invt = 1.0 / tstop;
+  real factor = (invt * ux + grav_R + centrifugal) / (invt * (invt + ux / x) + 4 * pow(Omegaref, 2));
+  real vx = factor * (invt + ux / x);
+  real vphi = -factor * (2.0 * Omegaref);
 
   real vr = sin(theta) * vx + cos(theta) * vz;
   real vtheta = cos(theta) * vx - sin(theta) * vz;
 
-  return {vr, vtheta, vphi};
+  return {vr, vtheta, vphi_ref + vphi};
 }
 
-void fill_all_upper_cells_with_particles(DataBlockHost &d, IdefixArray4D<real>::HostMirror &jxb, IdefixArray4D<real>::HostMirror &gradP) {
+void fill_all_upper_cells_with_particles(DataBlockHost &d) {
   int k = d.beg[KDIR];
   int n = -1;
   int jmid = d.np_tot[JDIR] / 2;
@@ -403,7 +411,7 @@ void fill_all_upper_cells_with_particles(DataBlockHost &d, IdefixArray4D<real>::
           n++;
           real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
 
-          auto [vr, vtheta, vphi] = v_tv(d, jxb, gradP, k, j, i, tstop);
+          auto [vr, vtheta, vphi] = v_tv(d, k, j, i, tstop);
 
           d.Ps(PX1, n) = r;
           d.Ps(PX2, n) = theta;
@@ -444,8 +452,8 @@ void fill_all_upper_cells_with_particles(DataBlockHost &d, IdefixArray4D<real>::
 void wedge(DataBlockHost &d) {
   real ntot = d.PactiveCount;
 
-  real betamin = rhos * sizemin / (rho0 * au);
-  real betamax = rhos * sizemax / (rho0 * au);
+  real betamin = get_beta(sizemin);
+  real betamax = get_beta(sizemax);
 
   real massmin = betamin * (sizemin / au) * (sizemin / au); // for logs only
   real massmax = betamax * (sizemax / au) * (sizemax / au); // for logs only
@@ -459,11 +467,9 @@ void wedge(DataBlockHost &d) {
   printf("dust masses range from: %.1e\n", massmin);
   printf(" to: %.1e\n", massmax);
 
-  // int npart = 0;
   auto x1 = d.x[IDIR];
   auto x2 = d.x[JDIR];
 
-  // auto phi_part = d.Pfields.GetField<real>("phi");
   int n = -1;
   int k = d.beg[KDIR];
 
@@ -531,22 +537,11 @@ void wedge(DataBlockHost &d) {
 
         real vr, vtheta, vphi;
         if (initialvelocity == "tv") {
-          // spherical -> cartesian -> spherical
-          // u = gas velocity
-          // v = dust velocity
-          // v = u + delta
-          // terminal velocity: assuming F + Fgrav = 0 in cartesian
-          // with F = -delta/tstop => delta = tstop * Fgrav
-          real deltax = tstop * (-sin(theta) / pow(r, 2));
-          // real deltay = 0.0;
-          real deltaz = tstop * (-cos(theta) / pow(r, 2));
-          real vx = ux + deltax;
-          // real vy = uy + deltay;
-          real vz = uz + deltaz;
+          auto [vr_tv, vtheta_tv, vphi_tv] = v_tv(d, k, best_j, best_i, tstop);
 
-          vr = sin(theta) * vx + cos(theta) * vz;
-          vtheta = cos(theta) * vx - sin(theta) * vz;
-          vphi = uphi;
+          vr = vr_tv;
+          vtheta = vtheta_tv;
+          vphi = vphi_tv;
         } else if (initialvelocity == "zero") {
           vr = 0.0;
           vtheta = 0.0;
@@ -689,19 +684,20 @@ void Setup::InitFlow(DataBlock &data) {
     }
   }
 
-  d.SyncToDevice();
-  data.SetBoundaries();
-  data.hydro->CalcCurrent();
-  d.SyncFromDevice();
+  // d.SyncToDevice();
+  // data.SetBoundaries();
+  // data.hydro->CalcCurrent();
+  // d.SyncFromDevice();
 
-  printf("computing jxb\n");
-  auto jxb = JcrossB(d);
-  printf("computing gradp\n");
-  auto gradP = gradp(d);
+  // printf("computing jxb\n");
+  // auto jxb = JcrossB(d);
+  // printf("computing gradp\n");
+  // auto gradP = gradp(d);
 
   printf("Filling cells with particles\n");
 
-  fill_all_upper_cells_with_particles(d, jxb, gradP);
+  // fill_all_upper_cells_with_particles(d, jxb, gradP);
+  wedge(d);
 
   if (data.haveDust) {
     for (int n = 0; n < data.dust.size(); n++) {
@@ -716,7 +712,7 @@ void Setup::InitFlow(DataBlock &data) {
             real theta = d.x[JDIR][j];
 
             real tstop = get_tstop(size, d.Vc(RHO, k, j, i), d.Vc(PRS, k, j, i));
-            auto [vr, vtheta, vphi] = v_tv(d, jxb, gradP, k, j, i, tstop);
+            auto [vr, vtheta, vphi] = v_tv(d, k, j, i, tstop);
 
             d.dustVc[n](RHO, k, j, i) = 1.0 / (r * r); // because one particle in each cell, with uniform theta spacing and log radial spacing => rho propto 1/r^2
             // d.dustVc[n](VX1, k, j, i) = vr;
@@ -725,7 +721,7 @@ void Setup::InitFlow(DataBlock &data) {
             // terminal velocity is not well defined close to the axis
             d.dustVc[n](VX1, k, j, i) = 0.0;
             d.dustVc[n](VX2, k, j, i) = 0.0;
-            d.dustVc[n](VX3, k, j, i) = vphi;
+            d.dustVc[n](VX3, k, j, i) = 0.0;
           }
         }
       }
