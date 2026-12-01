@@ -5,6 +5,8 @@ import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 
+runName = "test3_1em4_b1e3"
+
 
 def size(v):
     beta = v["dragcoeff"].data
@@ -164,7 +166,6 @@ if __name__ == "__main__":
     RUNS_FOLDER_PATH = str(os.getenv("RUNS_FOLDER_PATH"))
 
     project = "dustywind"
-    runName = "1e6_b1e3"
 
     runContext = appl.Context(
         runName=runName,
@@ -190,7 +191,8 @@ if __name__ == "__main__":
     # uids = list(same_r)
     # uids = [list(same_pos)[0]]
     # uids = list(same_size)
-    # uids = "all"
+    uids = "all"
+    uids = [100]
 
     eps = float(runContext.inidata["Setup"]["epsilon"])
     betamid = float(runContext.inidata["Setup"]["beta"])
@@ -211,30 +213,30 @@ if __name__ == "__main__":
             title="Gas density",
             plot_coords=[0, 0],
             streamlines=["VX1", "VX2"],
-            bounds=[densityFloor * 1000, 1e-2],
+            bounds=[densityFloor * 100, 1e-2],
             style_kwargs={"cmap": "inferno"},
-            customize=add_line_colorbar,
+            # customize=add_line_colorbar,
             ymin=0,
             ymax=50,
             norm="log",
             uids=uids,
-            parts_color=colors,
+            # parts_color=colors,
         ),
-        appl.CustomQuantity(
-            "scatter",
-            # r"$Size distribution$",
-            title="Size distribution",
-            plot_coords=[0, 1],
-            customize=scatter,
-            # ymin=0,
-            # ymax=20,
-            # xmin=0,
-            # xmax=40,
-            xmin=0,
-            xmax=100,
-            ymin=0,
-            ymax=50,
-        ),
+        # appl.CustomQuantity(
+        #     "scatter",
+        #     # r"$Size distribution$",
+        #     title="Size distribution",
+        #     plot_coords=[0, 1],
+        #     customize=scatter,
+        #     # ymin=0,
+        #     # ymax=20,
+        #     # xmin=0,
+        #     # xmax=40,
+        #     xmin=0,
+        #     xmax=100,
+        #     ymin=0,
+        #     ymax=50,
+        # ),
     ]
 
     # for qty in quantities:
